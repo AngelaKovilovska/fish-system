@@ -143,17 +143,21 @@ router.get('/sales-detail/pdf', authMiddleware, async (req, res) => {
     const rows = await getSalesDetailRows(q);
     const names = await detailNames(q);
     const sum = (list, f) => list.reduce((a, r) => a + f(r), 0);
-    const totKg = sum(rows, r => r.quantity_kg), totSub = sum(rows, r => r.subtotal), totVat = sum(rows, r => r.vat_amount), totAll = sum(rows, r => r.total);
+    // Вкупно = „за плаќање“ како на фактурата: заокружено на цел денар (,00); збировите се од заокружените износи
+    const payable = r => Math.round(r.total);
+    const totKg = sum(rows, r => r.quantity_kg), totSub = sum(rows, r => r.subtotal), totVat = sum(rows, r => r.vat_amount), totAll = sum(rows, payable);
     const paidRows = rows.filter(r => r.paid), unpaidRows = rows.filter(r => !r.paid);
     const byProduct = q.product_type_id;
+    // Колоната „Производи (кг)“ се прикажува само во прегледот по производ
+    const cut = cells => (byProduct ? cells : cells.filter((_, i) => i !== 3));
     const itemsText = r => r.items.map(i => `${i.code} ${(parseFloat(i.quantity_kg) || 0).toFixed(2)}`).join(', ');
     const statusText = r => (r.paid ? 'платено' : 'неплатено');
 
     // Збирни редови: вкупно, платено/неплатено, по начин на плаќање
-    const totalRow = (label, list) => [
+    const totalRow = (label, list) => cut([
       `${label} — ${list.length} факт.`, '', '', '', sum(list, r => r.quantity_kg).toFixed(2),
-      fmtMoney(sum(list, r => r.subtotal)), '', fmtMoney(sum(list, r => r.vat_amount)), fmtMoney(sum(list, r => r.total)), '', '', '',
-    ];
+      fmtMoney(sum(list, r => r.subtotal)), '', fmtMoney(sum(list, r => r.vat_amount)), fmtMoney(sum(list, payable)), '', '', '',
+    ]);
     const totals = [totalRow('ВКУПНО', rows)];
     if (rows.length) {
       totals.push(totalRow('Платено', paidRows));
@@ -169,10 +173,10 @@ router.get('/sales-detail/pdf', authMiddleware, async (req, res) => {
       subtitle: `Изготвено: ${fmtDate(todayLocal())}`,
       filters: detailFilterLines(q, names).concat(byProduct ? ['Количина и основица се само за избраниот производ; ДДВ и вкупно се од целата фактура.'] : []),
       rowSize: 7.5,
-      columns: [
+      columns: cut([
         { label: 'Датум', width: 44 },
         { label: 'Фактура', width: 50 },
-        { label: 'Купувач', width: 80 },
+        { label: 'Купувач', width: byProduct ? 80 : 144 },
         { label: 'Производи (кг)', width: 64 },
         { label: 'Кол. (кг)', width: 34, align: 'right' },
         { label: 'Основица', width: 50, align: 'right' },
@@ -182,14 +186,14 @@ router.get('/sales-detail/pdf', authMiddleware, async (req, res) => {
         { label: 'Плаќање', width: 36 },
         { label: 'Рок / Платено', width: 46 },
         { label: 'Статус', width: 52 },
-      ],
-      rows: rows.map(r => [
-        fmtDate(r.sale_date), r.invoice_number, r.buyer_name || '', itemsText(r),
-        r.quantity_kg.toFixed(2), fmtMoney(r.subtotal), r.vat_amount ? `${r.vat_rate}` : '0', fmtMoney(r.vat_amount), fmtMoney(r.total),
-        r.payment_method, r.paid ? (r.paid_at ? fmtDate(r.paid_at) : '') : (r.due_date ? fmtDate(r.due_date) : ''), statusText(r),
       ]),
+      rows: rows.map(r => cut([
+        fmtDate(r.sale_date), r.invoice_number, r.buyer_name || '', itemsText(r),
+        r.quantity_kg.toFixed(2), fmtMoney(r.subtotal), r.vat_amount ? `${r.vat_rate}` : '0', fmtMoney(r.vat_amount), fmtMoney(payable(r)),
+        r.payment_method, r.paid ? (r.paid_at ? fmtDate(r.paid_at) : '') : (r.due_date ? fmtDate(r.due_date) : ''), statusText(r),
+      ])),
       totals,
-      note: rows.length === 0 ? 'Нема продажби за избраните филтри.' : `Фактури: ${rows.length} | Количина: ${totKg.toFixed(2)} кг | Основица: ${fmtMoney(totSub)} | ДДВ: ${fmtMoney(totVat)} | Вкупно: ${fmtMoney(totAll)} ден | Неплатено: ${fmtMoney(sum(unpaidRows, r => r.total))} ден`,
+      note: rows.length === 0 ? 'Нема продажби за избраните филтри.' : `Фактури: ${rows.length} | Количина: ${totKg.toFixed(2)} кг | Основица: ${fmtMoney(totSub)} | ДДВ: ${fmtMoney(totVat)} | Вкупно: ${fmtMoney(totAll)} ден | Неплатено: ${fmtMoney(sum(unpaidRows, payable))} ден`,
     });
 
     const fileName = `Prodazbi_${q.from}_${q.to}.pdf`;

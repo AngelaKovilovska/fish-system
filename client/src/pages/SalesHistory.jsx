@@ -18,6 +18,12 @@ import { formatDateShortMK, fmtInt, todayStr } from '../lib/utils';
 // Телефон/таблет: iframe не рендерира PDF → прикажуваме страници преку pdf.js
 const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
 
+const PAYMENT_METHODS = [
+  { value: 'фактура', label: 'Фактура' },
+  { value: 'готово', label: 'Готово' },
+  { value: 'гратис', label: 'Гратис' },
+];
+
 function paymentBadge(sale) {
   if (sale.payment_status === 'платено') {
     return { label: sale.paid_at ? `Платено ${formatDateShortMK(sale.paid_at)}` : 'Платено', cls: 'pill-success' };
@@ -79,8 +85,8 @@ export default function SalesHistory() {
     finally { setLoading(false); }
   }
 
-  // Filtered & sorted sales
-  const filteredSales = useMemo(() => {
+  // Filtered & sorted sales — сите филтри освен начинот на плаќање (за картичките Фактура / Готово / Гратис)
+  const baseSales = useMemo(() => {
     let result = [...sales];
 
     // Sort newest first
@@ -96,9 +102,6 @@ export default function SalesHistory() {
     }
     // Производ (продажби што содржат тој производ)
     if (filterProduct) result = result.filter(s => (s.items || []).some(i => i.code === filterProduct));
-    // Начин на плаќање
-    if (filterMethod) result = result.filter(s => s.payment_method === filterMethod);
-
     // Платени / неплатени / сите
     if (filterPaid === 'unpaid') result = result.filter(s => s.payment_status !== 'платено');
     if (filterPaid === 'paid') result = result.filter(s => s.payment_status === 'платено');
@@ -114,7 +117,19 @@ export default function SalesHistory() {
     }
 
     return result;
-  }, [sales, filterFrom, filterTo, filterBuyer, filterProduct, filterMethod, filterPaid, searchQuery]);
+  }, [sales, filterFrom, filterTo, filterBuyer, filterProduct, filterPaid, searchQuery]);
+
+  // Начин на плаќање
+  const filteredSales = useMemo(
+    () => (filterMethod ? baseSales.filter(s => s.payment_method === filterMethod) : baseSales),
+    [baseSales, filterMethod]
+  );
+
+  // Збир по начин на плаќање (не зависи од избраниот начин, за да се гледаат сите три)
+  const methodStats = useMemo(() => PAYMENT_METHODS.map(m => {
+    const list = baseSales.filter(s => s.payment_method === m.value);
+    return { ...m, count: list.length, amount: list.reduce((a, x) => a + parseFloat(x.total || 0), 0) };
+  }), [baseSales]);
 
   // Summary stats
   const stats = useMemo(() => {
@@ -383,6 +398,18 @@ export default function SalesHistory() {
                 </div>
                 <div className="text-[9px] text-(--text-muted)">{stats.unpaidCount} факт.</div>
               </button>
+              {/* По начин на плаќање — клик филтрира */}
+              <div className="col-span-2 min-[420px]:col-span-4 grid grid-cols-3 gap-2">
+                {methodStats.map(m => (
+                  <button key={m.value} type="button" onClick={() => setFilterMethod(v => (v === m.value ? '' : m.value))}
+                    className={`rounded-(--r-md) bg-(--surface) border p-2.5 text-center transition-colors ${filterMethod === m.value ? 'border-(--primary)' : 'border-(--border)'}`}>
+                    <div className="text-[10px] text-(--text-muted) uppercase tracking-wide mb-0.5"
+                      style={{ fontFamily: 'Sora, sans-serif' }}>{m.label}</div>
+                    <div className="text-base font-bold text-(--text-primary)">{fmtInt(m.amount)} ден</div>
+                    <div className="text-[9px] text-(--text-muted)">{m.count} факт.</div>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
